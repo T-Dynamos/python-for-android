@@ -157,7 +157,9 @@ class SirilRecipe(MesonRecipe):
         if os.path.exists(cli_bin):
             shutil.copy2(cli_bin, cli_so)
 
-        # Install bundled sirilpy pure-Python module into target site-packages
+    def install_libraries(self, arch):
+        super().install_libraries(arch)
+        # Always copy sirilpy into the active dist's site-packages (even if build_arch was cached)
         sirilpy_src = join(self.get_build_dir(arch.arch), "python_module", "sirilpy")
         sirilpy_dst = join(self.ctx.get_site_packages_dir(arch), "sirilpy")
         if os.path.exists(sirilpy_src):
