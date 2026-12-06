@@ -95,6 +95,9 @@ class OpenCVRecipe(NDKRecipe):
                     # libs or we will not be able to link with our python
                     '-DBUILD_SHARED_LIBS=ON',
                     '-DBUILD_STATIC_LIBS=OFF',
+                    f'-DCMAKE_INSTALL_PREFIX={join(self.get_build_dir(arch.arch), "installation")}',
+                    '-DCMAKE_INSTALL_LIBDIR=lib',
+                    '-DOPENCV_GENERATE_PKGCONFIG=ON',
 
                     # Disable some opencv's features
                     '-DBUILD_opencv_java=OFF',
@@ -149,6 +152,8 @@ class OpenCVRecipe(NDKRecipe):
             shprint(sh.make, '-j' + str(cpu_count()), 'opencv_python' + python_major)
             # Install python bindings (cv2.so)
             shprint(sh.cmake, '-DCOMPONENT=python', '-P', './cmake_install.cmake')
+            # Install headers, libraries, and opencv4.pc for downstream recipes (e.g. libsiril)
+            shprint(sh.make, '-j' + str(cpu_count()), 'install', _env=env)
             # Copy third party shared libs that we need in our final apk
             sh.cp('-a', sh.glob('./lib/{}/lib*.so'.format(arch.arch)),
                   self.ctx.get_libs_dir(arch.arch))

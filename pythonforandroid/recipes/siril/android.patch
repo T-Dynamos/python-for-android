@@ -1,0 +1,161 @@
+--- a/meson.build
++++ b/meson.build
+@@ -112,7 +112,8 @@
+ message('Host os: ' + host_os)
+ 
+ platform_linux = (
+-  host_os.contains('linux')
++  host_os.contains('linux') or
++  host_os.contains('android')
+ )
+ 
+ platform_windows = (
+@@ -177,7 +178,9 @@
+ 
+ if platform_linux
+   siril_link_arg += ['-rdynamic']
+-  siril_link_arg += '-lrt' # for shm_open()
++  if not host_os.contains('android')
++    siril_link_arg += '-lrt' # for shm_open()
++  endif
+ elif platform_bsd
+   siril_link_arg += '-Wl,--no-as-needed' # workaround for https://gitlab.com/free-astro/siril/-/issues/614 (Bug#251206)
+   siril_link_arg += '-rdynamic'
+--- a/src/core/signals.c
++++ b/src/core/signals.c
+@@ -28,7 +28,7 @@
+ #ifdef _WIN32
+ #include <windows.h>
+ #include <dbghelp.h>
+-#elif HAVE_EXECINFO_H
++#elif defined(HAVE_EXECINFO_H) && (!defined(__ANDROID__) || __ANDROID_API__ >= 33)
+ #include <execinfo.h>
+ #endif
+ 
+@@ -81,7 +81,7 @@
+ 		}
+ 
+ 		free(symbol);
+-#elif HAVE_EXECINFO_H
++#elif defined(HAVE_EXECINFO_H) && (!defined(__ANDROID__) || __ANDROID_API__ >= 33)
+ 		void *stack[STACK_DEPTH];
+ 
+ 		size_t size = backtrace(stack, sizeof(stack) / sizeof(void*));
+--- a/src/io/siril_pythonmodule.c
++++ b/src/io/siril_pythonmodule.c
+@@ -21,6 +21,25 @@
+ #include <unistd.h>
+ 
+ #include <gio/gunixinputstream.h>
+ #include <glib-unix.h>
++
++#ifdef __ANDROID__
++static inline int siril_android_shm_open(const char *name, int oflag, mode_t mode) {
++	const char *clean = (name && name[0] == '/') ? name + 1 : (name ? name : "siril_shm");
++	gchar *path = g_build_filename(g_get_tmp_dir(), clean, NULL);
++	int fd = open(path, oflag, mode);
++	g_free(path);
++	return fd;
++}
++static inline int siril_android_shm_unlink(const char *name) {
++	const char *clean = (name && name[0] == '/') ? name + 1 : (name ? name : "siril_shm");
++	gchar *path = g_build_filename(g_get_tmp_dir(), clean, NULL);
++	int rc = unlink(path);
++	g_free(path);
++	return rc;
++}
++#define shm_open siril_android_shm_open
++#define shm_unlink siril_android_shm_unlink
++#endif
+ #endif
+ #include <limits.h>
+--- a/python_module/sirilpy/shm.py
++++ b/python_module/sirilpy/shm.py
+@@ -5,6 +5,9 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ import os
++import sys
++import mmap
++import tempfile
+ import ctypes
+ from multiprocessing import shared_memory
+ from multiprocessing.resource_tracker import unregister
+@@ -38,6 +41,24 @@
+         self.name = name
+         self.size = size  # Store intended size separately
+         self._shm = None
++        self._android_fd = None
++        self._android_mmap = None
++        if hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ:
++            clean_name = name.lstrip("/")
++            self._android_path = os.path.join(tempfile.gettempdir(), clean_name)
++            if os.path.exists(self._android_path):
++                self._android_fd = os.open(self._android_path, os.O_RDWR)
++                file_size = os.fstat(self._android_fd).st_size
++                if file_size < self.size:
++                    os.close(self._android_fd)
++                    self._android_fd = None
++                    raise ValueError(f"Existing shared memory size {file_size} does not match expected {self.size}")
++                self._android_mmap = mmap.mmap(self._android_fd, self.size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
++            else:
++                self._android_fd = os.open(self._android_path, os.O_CREAT | os.O_RDWR, 0o600)
++                os.ftruncate(self._android_fd, self.size)
++                self._android_mmap = mmap.mmap(self._android_fd, self.size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
++            return
+         try:
+             # First try to attach to existing shared memory
+             self._shm = shared_memory.SharedMemory(name=self.name)
+@@ -54,16 +75,35 @@
+     @property
+     def buf(self):
+         # Return only the intended size of the buffer to handle MacOS page size rounding
++        if self._android_mmap is not None:
++            return memoryview(self._android_mmap)[:self.size]
+         return memoryview(self._shm.buf)[:self.size]
+ 
+     def close(self):
++        if self._android_mmap is not None:
++            try:
++                self._android_mmap.close()
++            except Exception:
++                pass
++            self._android_mmap = None
++        if self._android_fd is not None:
++            try:
++                os.close(self._android_fd)
++            except Exception:
++                pass
++            self._android_fd = None
+         if self._shm is not None:
+             try:
+                 self._shm.close()
+             except Exception:
+                 pass
+ 
+     def unlink(self):
++        if getattr(self, "_android_path", None):
++            try:
++                os.unlink(self._android_path)
++            except Exception:
++                pass
+         if self._shm is not None:
+             try:
+                 self._shm.unlink()
+--- a/src/rt/boxblur.cc
++++ b/src/rt/boxblur.cc
+@@ -29,6 +29,14 @@
+ #ifdef _WIN32
+ #define ALIGNED_ALLOC _aligned_malloc
+ #define ALIGNED_FREE _aligned_free
++#elif defined(__ANDROID__) && __ANDROID_API__ < 28
++static inline void* siril_aligned_alloc(size_t alignment, size_t size) {
++    void* ptr = nullptr;
++    if (posix_memalign(&ptr, alignment, size) != 0) return nullptr;
++    return ptr;
++}
++#define ALIGNED_ALLOC siril_aligned_alloc
++#define ALIGNED_FREE free
+ #else
+ #define ALIGNED_ALLOC aligned_alloc
+ #define ALIGNED_FREE free

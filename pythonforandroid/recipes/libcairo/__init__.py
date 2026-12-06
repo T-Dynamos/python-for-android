@@ -11,7 +11,7 @@ class LibCairoRecipe(MesonRecipe):
     version = '1.18.4'
     url = 'https://gitlab.freedesktop.org/cairo/cairo/-/archive/{version}/cairo-{version}.tar.bz2'
     skip_python = True
-    depends = ["png", "freetype"]
+    depends = ["png", "freetype", "libfontconfig"]
     patches = ["meson.patch"]
     built_libraries = {
         'libcairo.so': 'install/lib',
@@ -19,12 +19,39 @@ class LibCairoRecipe(MesonRecipe):
         'libcairo-script-interpreter.so': 'install/lib'
     }
 
+    def get_recipe_meson_options(self, arch):
+        options = super().get_recipe_meson_options(arch)
+        options["binaries"]["pkgconfig"] = "pkg-config"
+        options["properties"].pop("sys_root", None)
+        return options
+
     def get_recipe_env(self, arch, **kwargs):
         env = super().get_recipe_env(arch, **kwargs)
         cpufeatures = join(self.ctx.ndk.ndk_dir, "sources/android/cpufeatures")
         lib_dir = join(cpufeatures, "obj", "local", arch.arch)
         env["CFLAGS"] += f" -I{cpufeatures}"
         env["LDFLAGS"] += f" -L{lib_dir} -lcpufeatures"
+        if "libfontconfig" in self.ctx.recipe_build_order:
+            fc_install = join(
+                self.get_recipe("libfontconfig", self.ctx).get_build_dir(arch.arch),
+                "installation",
+            )
+            ft_install = join(
+                self.get_recipe("freetype", self.ctx).get_build_dir(arch.arch),
+                "install",
+            )
+            expat_install = join(
+                self.get_recipe("libexpat", self.ctx).get_build_dir(arch.arch),
+                "dist",
+            )
+            pkg_paths = [
+                join(fc_install, "lib", "pkgconfig"),
+                join(ft_install, "lib", "pkgconfig"),
+                join(expat_install, "lib", "pkgconfig"),
+            ]
+            existing = env.get("PKG_CONFIG_PATH", "")
+            env["PKG_CONFIG_PATH"] = ":".join(pkg_paths + ([existing] if existing else []))
+            env["PKG_CONFIG_LIBDIR"] = env["PKG_CONFIG_PATH"]
         return env
 
     def should_build(self, arch):
@@ -64,6 +91,7 @@ class LibCairoRecipe(MesonRecipe):
                     '-Dglib=disabled',
                     '-Dgtk_doc=false',
                     '-Dsymbol-lookup=disabled',
+                    f"-Dfontconfig={'enabled' if 'libfontconfig' in self.ctx.recipe_build_order else 'disabled'}",
 
                     # deps
                     f'-Dpng_include_dir={png_include}',
