@@ -71,7 +71,7 @@
  #include <limits.h>
 --- a/python_module/sirilpy/shm.py
 +++ b/python_module/sirilpy/shm.py
-@@ -5,6 +5,13 @@
+@@ -4,6 +4,13 @@
  # SPDX-License-Identifier: GPL-3.0-or-later
  
  import os
