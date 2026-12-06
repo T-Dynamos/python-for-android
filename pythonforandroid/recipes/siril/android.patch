@@ -71,7 +71,7 @@
  #include <limits.h>
 --- a/python_module/sirilpy/shm.py
 +++ b/python_module/sirilpy/shm.py
-@@ -4,6 +4,13 @@
+@@ -4,8 +4,15 @@
  # SPDX-License-Identifier: GPL-3.0-or-later
  
  import os
@@ -87,7 +87,9 @@
 +except ImportError:
 +    shared_memory = None
 +    unregister = None
-@@ -38,6 +41,24 @@
+ 
+ class _SharedMemoryInfo(ctypes.Structure):
+@@ -38,6 +45,24 @@
          self.name = name
          self.size = size  # Store intended size separately
          self._shm = None
