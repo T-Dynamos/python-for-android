@@ -71,7 +71,7 @@
  #include <limits.h>
 --- a/python_module/sirilpy/shm.py
 +++ b/python_module/sirilpy/shm.py
-@@ -5,6 +5,9 @@
+@@ -5,6 +5,13 @@
  # SPDX-License-Identifier: GPL-3.0-or-later
  
  import os
@@ -79,8 +79,14 @@
 +import mmap
 +import tempfile
  import ctypes
- from multiprocessing import shared_memory
- from multiprocessing.resource_tracker import unregister
+-from multiprocessing import shared_memory
+-from multiprocessing.resource_tracker import unregister
++try:
++    from multiprocessing import shared_memory
++    from multiprocessing.resource_tracker import unregister
++except ImportError:
++    shared_memory = None
++    unregister = None
 @@ -38,6 +41,24 @@
          self.name = name
          self.size = size  # Store intended size separately
