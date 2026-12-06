@@ -158,5 +158,11 @@ class OpenCVRecipe(NDKRecipe):
             sh.cp('-a', sh.glob('./lib/{}/lib*.so'.format(arch.arch)),
                   self.ctx.get_libs_dir(arch.arch))
 
+    def install_libraries(self, arch):
+        super().install_libraries(arch)
+        lib_dir = self.get_lib_dir(arch)
+        libs = [join(lib_dir, lib) for lib in self.generated_libraries]
+        shprint(sh.cp, '-a', *libs, self.ctx.get_libs_dir(arch.arch))
+
 
 recipe = OpenCVRecipe()

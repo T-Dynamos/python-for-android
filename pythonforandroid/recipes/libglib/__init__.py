@@ -14,6 +14,7 @@ class LibglibRecipe(MesonRecipe):
         "libgio-2.0.so": "installation/lib",
         "libgmodule-2.0.so": "installation/lib",
         "libgthread-2.0.so": "installation/lib",
+        "libintl.so": "installation/lib",
     }
 
     def get_recipe_meson_options(self, arch):
