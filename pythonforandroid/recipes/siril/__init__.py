@@ -1,3 +1,4 @@
+import glob
 import os
 import shutil
 from os.path import join
@@ -134,7 +135,7 @@ class SirilRecipe(MesonRecipe):
             clean=True,
             extra_args=(
                 "-Dgtk=false",
-                "-Dopenmp=false",
+                "-Dopenmp=true",
                 "-Dexiv2=true",
                 "-Dlibgit2=true",
                 "-Dlibraw=true",
@@ -159,6 +160,34 @@ class SirilRecipe(MesonRecipe):
 
     def install_libraries(self, arch):
         super().install_libraries(arch)
+        # Bundle NDK libomp.so for OpenMP multithreading on Android
+        ndk_arch_map = {
+            "arm64-v8a": "aarch64",
+            "armeabi-v7a": "arm",
+            "x86_64": "x86_64",
+            "x86": "i386",
+        }
+        ndk_arch = ndk_arch_map.get(arch.arch)
+        if ndk_arch:
+            matches = glob.glob(
+                join(
+                    self.ctx.ndk_dir,
+                    "toolchains",
+                    "llvm",
+                    "prebuilt",
+                    "*",
+                    "lib",
+                    "clang",
+                    "*",
+                    "lib",
+                    "linux",
+                    ndk_arch,
+                    "libomp.so",
+                )
+            )
+            if matches:
+                shutil.copy2(matches[0], join(self.ctx.get_libs_dir(arch.arch), "libomp.so"))
+
         # Always copy sirilpy into the active dist's site-packages (even if build_arch was cached)
         sirilpy_src = join(self.get_build_dir(arch.arch), "python_module", "sirilpy")
         sirilpy_dst = join(self.ctx.get_site_packages_dir(arch), "sirilpy")
