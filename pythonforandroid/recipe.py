@@ -622,6 +622,70 @@ class Recipe(metaclass=RecipeMeta):
         ]
         self.install_libs(arch, *shared_libs)
 
+    def prepend_pkg_config_paths(self, env, paths):
+        """Prepend pkg-config search directories to PKG_CONFIG_PATH and PKG_CONFIG_LIBDIR."""
+        existing = env.get("PKG_CONFIG_PATH", "")
+        combined = [p for p in paths if p] + ([existing] if existing else [])
+        env["PKG_CONFIG_PATH"] = ":".join(combined)
+        env["PKG_CONFIG_LIBDIR"] = env["PKG_CONFIG_PATH"]
+        return env
+
+    def get_dep_pkg_config_paths(self, arch, deps, subdir=join("installation", "lib", "pkgconfig")):
+        """Return pkg-config directories for the given dependency recipe names."""
+        return [
+            join(self.get_recipe(dep, self.ctx).get_build_dir(arch.arch), subdir)
+            for dep in deps
+        ]
+
+    def build_cmake_installation(self, arch, extra_args=(), env=None, shared=True):
+        """Configure, compile, and install a CMake project into <build_dir>/installation."""
+        source_dir = self.get_build_dir(arch.arch)
+        build_dir = join(source_dir, "p4a_cmake_build")
+        install_dir = join(source_dir, "installation")
+        toolchain_file = join(
+            self.ctx.ndk_dir, "build", "cmake", "android.toolchain.cmake"
+        )
+        ensure_dir(build_dir)
+        env = env if env is not None else self.get_recipe_env(arch)
+        cmake_args = [
+            source_dir,
+            f"-DANDROID_ABI={arch.arch}",
+            f"-DANDROID_NATIVE_API_LEVEL={self.ctx.ndk_api}",
+            f"-DCMAKE_TOOLCHAIN_FILE={toolchain_file}",
+            f"-DCMAKE_INSTALL_PREFIX={install_dir}",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ]
+        if shared:
+            cmake_args.append("-DBUILD_SHARED_LIBS=ON")
+        cmake_args.extend(extra_args)
+
+        with current_directory(build_dir):
+            shprint(sh.cmake, *cmake_args, _env=env)
+            shprint(sh.make, f"-j{cpu_count()}", _env=env)
+            shprint(sh.make, "install", _env=env)
+
+    def build_autotools_installation(self, arch, extra_args=(), env=None):
+        """Configure, compile, and install an Autotools project into <build_dir>/installation."""
+        source_dir = self.get_build_dir(arch.arch)
+        install_dir = join(source_dir, "installation")
+        ensure_dir(install_dir)
+        env = env if env is not None else self.get_recipe_env(arch)
+
+        with current_directory(source_dir):
+            configure = sh.Command("./configure")
+            shprint(
+                configure,
+                f"--host={arch.command_prefix}",
+                f"--prefix={install_dir}",
+                "--enable-shared",
+                "--disable-static",
+                *extra_args,
+                _env=env,
+            )
+            shprint(sh.make, f"-j{cpu_count()}", _env=env)
+            shprint(sh.make, "install", _env=env)
+
     def postbuild_arch(self, arch):
         '''Run any post-build tasks for the Recipe. By default, this checks if
         any postbuild_archname methods exist for the archname of the
@@ -1643,6 +1707,43 @@ class MesonRecipe(PyProjectRecipe):
             self.install_hostpython_prerequisites(
                 packages=["build[virtualenv]", "pip", "setuptools", "patchelf"] + self.hostpython_prerequisites
             )
+
+    def configure_cross_pkgconfig_options(self, options, extra_binaries=None):
+        """Configure pkg-config and optional host binaries for cross-compilation."""
+        options["binaries"]["pkgconfig"] = "pkg-config"
+        if extra_binaries:
+            options["binaries"].update(extra_binaries)
+        options["properties"].pop("sys_root", None)
+        return options
+
+    def build_meson_installation(self, arch, extra_args=(), env=None, clean=False):
+        """Configure, compile, and install a Meson project into <build_dir>/installation."""
+        source_dir = self.get_build_dir(arch.arch)
+        build_dir = join(source_dir, "p4a_meson_build")
+        install_dir = join(source_dir, "installation")
+        if clean:
+            shutil.rmtree(build_dir, ignore_errors=True)
+        ensure_dir(build_dir)
+        env = env if env is not None else self.get_recipe_env(arch, with_flags_in_cc=True)
+        meson = self.get_meson_command(env)
+
+        info(f"Configuring {self.name} {self.version} for {arch.arch}")
+        shprint(
+            meson,
+            "setup",
+            build_dir,
+            source_dir,
+            "--cross-file",
+            "/tmp/android.meson.cross",
+            f"--prefix={install_dir}",
+            "--libdir=lib",
+            "--buildtype=release",
+            *extra_args,
+            _env=env,
+        )
+        shprint(meson, "compile", "-C", build_dir, _env=env)
+        shprint(meson, "install", "-C", build_dir, _env=env)
+        return install_dir
 
 
 class RustCompiledComponentsRecipe(PyProjectRecipe):

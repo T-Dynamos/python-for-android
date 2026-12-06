@@ -20,10 +20,9 @@ class LibCairoRecipe(MesonRecipe):
     }
 
     def get_recipe_meson_options(self, arch):
-        options = super().get_recipe_meson_options(arch)
-        options["binaries"]["pkgconfig"] = "pkg-config"
-        options["properties"].pop("sys_root", None)
-        return options
+        return self.configure_cross_pkgconfig_options(
+            super().get_recipe_meson_options(arch)
+        )
 
     def get_recipe_env(self, arch, **kwargs):
         env = super().get_recipe_env(arch, **kwargs)
@@ -32,26 +31,12 @@ class LibCairoRecipe(MesonRecipe):
         env["CFLAGS"] += f" -I{cpufeatures}"
         env["LDFLAGS"] += f" -L{lib_dir} -lcpufeatures"
         if "libfontconfig" in self.ctx.recipe_build_order:
-            fc_install = join(
-                self.get_recipe("libfontconfig", self.ctx).get_build_dir(arch.arch),
-                "installation",
+            pkg_paths = (
+                self.get_dep_pkg_config_paths(arch, ["libfontconfig"])
+                + self.get_dep_pkg_config_paths(arch, ["freetype"], subdir=join("install", "lib", "pkgconfig"))
+                + self.get_dep_pkg_config_paths(arch, ["libexpat"], subdir=join("dist", "lib", "pkgconfig"))
             )
-            ft_install = join(
-                self.get_recipe("freetype", self.ctx).get_build_dir(arch.arch),
-                "install",
-            )
-            expat_install = join(
-                self.get_recipe("libexpat", self.ctx).get_build_dir(arch.arch),
-                "dist",
-            )
-            pkg_paths = [
-                join(fc_install, "lib", "pkgconfig"),
-                join(ft_install, "lib", "pkgconfig"),
-                join(expat_install, "lib", "pkgconfig"),
-            ]
-            existing = env.get("PKG_CONFIG_PATH", "")
-            env["PKG_CONFIG_PATH"] = ":".join(pkg_paths + ([existing] if existing else []))
-            env["PKG_CONFIG_LIBDIR"] = env["PKG_CONFIG_PATH"]
+            self.prepend_pkg_config_paths(env, pkg_paths)
         return env
 
     def should_build(self, arch):

@@ -1,8 +1,6 @@
 from os.path import join
 
-from pythonforandroid.logger import info, shprint
 from pythonforandroid.recipe import MesonRecipe
-from pythonforandroid.util import ensure_dir
 
 
 class LibfontconfigRecipe(MesonRecipe):
@@ -13,60 +11,31 @@ class LibfontconfigRecipe(MesonRecipe):
     built_libraries = {"libfontconfig.so": "installation/lib"}
 
     def get_recipe_meson_options(self, arch):
-        options = super().get_recipe_meson_options(arch)
-        options["binaries"]["pkgconfig"] = "pkg-config"
-        options["properties"].pop("sys_root", None)
-        return options
+        return self.configure_cross_pkgconfig_options(
+            super().get_recipe_meson_options(arch)
+        )
 
     def get_recipe_env(self, arch, with_flags_in_cc=True):
         env = super().get_recipe_env(arch, with_flags_in_cc=with_flags_in_cc)
-        freetype_install = join(
-            self.get_recipe("freetype", self.ctx).get_build_dir(arch.arch),
-            "install",
+        pkg_paths = (
+            self.get_dep_pkg_config_paths(arch, ["freetype"], subdir=join("install", "lib", "pkgconfig"))
+            + self.get_dep_pkg_config_paths(arch, ["libexpat"], subdir=join("dist", "lib", "pkgconfig"))
         )
-        expat_install = join(
-            self.get_recipe("libexpat", self.ctx).get_build_dir(arch.arch),
-            "dist",
-        )
-        pkg_paths = [
-            join(freetype_install, "lib", "pkgconfig"),
-            join(expat_install, "lib", "pkgconfig"),
-        ]
-        existing = env.get("PKG_CONFIG_PATH", "")
-        env["PKG_CONFIG_PATH"] = ":".join(pkg_paths + ([existing] if existing else []))
-        env["PKG_CONFIG_LIBDIR"] = env["PKG_CONFIG_PATH"]
-        return env
+        return self.prepend_pkg_config_paths(env, pkg_paths)
 
     def build_arch(self, arch):
         super().build_arch(arch)
-        source_dir = self.get_build_dir(arch.arch)
-        build_dir = join(source_dir, "p4a_meson_build")
-        install_dir = join(source_dir, "installation")
-        ensure_dir(build_dir)
-        env = self.get_recipe_env(arch, with_flags_in_cc=True)
-        meson = self.get_meson_command(env)
-
-        info(f"Configuring fontconfig {self.version} for {arch.arch}")
-        shprint(
-            meson,
-            "setup",
-            build_dir,
-            source_dir,
-            "--cross-file",
-            "/tmp/android.meson.cross",
-            f"--prefix={install_dir}",
-            "--libdir=lib",
-            "--buildtype=release",
-            "-Ddefault_library=shared",
-            "-Ddoc=disabled",
-            "-Dtests=disabled",
-            "-Dtools=disabled",
-            "-Dnls=disabled",
-            "-Dcache-build=disabled",
-            _env=env,
+        self.build_meson_installation(
+            arch,
+            extra_args=(
+                "-Ddefault_library=shared",
+                "-Ddoc=disabled",
+                "-Dtests=disabled",
+                "-Dtools=disabled",
+                "-Dnls=disabled",
+                "-Dcache-build=disabled",
+            ),
         )
-        shprint(meson, "compile", "-C", build_dir, _env=env)
-        shprint(meson, "install", "-C", build_dir, _env=env)
 
 
 recipe = LibfontconfigRecipe()
