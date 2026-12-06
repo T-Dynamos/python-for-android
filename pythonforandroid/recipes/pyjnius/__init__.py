@@ -18,6 +18,11 @@ class PyjniusRecipe(PyProjectRecipe):
         ('sdl3_jnienv_getter.patch', will_build('sdl3')),
     ]
 
+    def lookup_prebuilt(self, arch):
+        if 'sdl2' in self.ctx.recipe_build_order:
+            return False
+        return super().lookup_prebuilt(arch)
+
     def get_recipe_env(self, arch, **kwargs):
         env = super().get_recipe_env(arch, **kwargs)
 
