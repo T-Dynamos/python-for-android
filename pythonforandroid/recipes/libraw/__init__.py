@@ -28,6 +28,9 @@ class LibrawRecipe(Recipe):
             env.get("LDFLAGS", "")
             + f" -L{self.ctx.get_libs_dir(arch.arch)} -L{join(lcms2_install, 'lib')}"
         )
+        if arch.arch == "arm64-v8a":
+            env["CFLAGS"] = env.get("CFLAGS", "") + " -mno-outline-atomics"
+            env["CXXFLAGS"] = env.get("CXXFLAGS", "") + " -mno-outline-atomics"
         return env
 
     def build_arch(self, arch):
